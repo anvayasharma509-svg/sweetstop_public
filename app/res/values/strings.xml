@@ -1,0 +1,3 @@
+<resources>
+    <string name="service_about">Reads your cart in Swiggy, Zomato, Blinkit, Zepto and Instamart, and covers the pay button when there are sweets in it. Dark chocolate is allowed. If a cart has no readable text, it reads a picture of that page on the phone and does not keep it.</string>
+</resources>

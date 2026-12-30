@@ -1,0 +1,9 @@
+# The signing key must never be committed: whoever has it can make updates that install over the real app.
+*.keystore
+*.jks
+build/
+.gradle/
+local.properties
+*.apk
+*.idsig
+*.zip

@@ -1,0 +1,32 @@
+buildscript {
+    repositories { google(); maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }; mavenCentral() }
+    dependencies { classpath 'com.android.tools.build:gradle:8.10.1' }
+}
+apply plugin: 'com.android.application'
+android {
+    namespace 'in.sweetstop'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+    defaultConfig {
+        applicationId 'in.sweetstop'
+        minSdk 26
+        targetSdk 34
+        versionCode 4
+        versionName '0.4'
+        ndk { abiFilters(*(findProperty('abis') ?: 'arm64-v8a').split(',')) }
+    }
+    sourceSets.main { manifest.srcFile 'AndroidManifest.xml'; java.srcDirs = ['src']; res.srcDirs = ['res'] }
+    // Keep this key: updates only install over an app signed with the same one.
+    signingConfigs {
+        own {
+            storeFile file('../signing.keystore')
+            storePassword System.getenv('SWEETSTOP_KEY_PASSWORD')
+            keyAlias 'sweetstop'
+            keyPassword System.getenv('SWEETSTOP_KEY_PASSWORD')
+        }
+    }
+    buildTypes { release { signingConfig signingConfigs.own; minifyEnabled false } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_11; targetCompatibility JavaVersion.VERSION_11 }
+    lint { checkReleaseBuilds false }
+}
+dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
