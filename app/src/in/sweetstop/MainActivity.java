@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -30,18 +31,47 @@ public class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); handle(i); }
 
-    @Override protected void onResume() { super.onResume(); draw(); }
+    // Shows a reply as soon as it arrives.
+    private final SharedPreferences.OnSharedPreferenceChangeListener changed = (p, key) -> {
+        if (key != null && (key.startsWith("works_") || key.equals("approvedUntil") || key.equals("locked")
+                || key.equals("askAgainAt"))) { save(); draw(); }
+    };
 
-    @Override protected void onPause() { save(); super.onPause(); }
+    @Override protected void onResume() { super.onResume(); draw(); store.listen(changed); }
+
+    @Override protected void onPause() { store.unlisten(changed); save(); super.onPause(); }
 
     private void handle(Intent i) {
-        if (!i.getBooleanExtra("approve", false)) return;
-        if (!store.locked()) { toast("Codes start working once you lock SweetStop."); return; }
-        askCode("Allow sweets for 15 minutes", () -> {
-            store.approve();
-            toast("Allowed for 15 minutes.");
-            finish();
-        });
+        if (i.getBooleanExtra("ask", false)) ask(Replies.Ask.SWEET, i.getStringExtra("item"));
+    }
+
+    private void ask(Replies.Ask ask, String item) {
+        if (!store.locked()) { toast("Asking starts working once you lock SweetStop."); return; }
+        if (!smsAllowed()) { toast("First tap \"Allow text messages\"."); return; }
+        if (store.approved() && ask == Replies.Ask.SWEET) { toast("Sweets are already allowed."); return; }
+        int wait = store.waitMinutes();
+        if (wait > 0) { toast("You asked recently. You can ask again in " + wait + " min."); return; }
+        boolean settings = ask == Replies.Ask.SETTINGS;
+        new AlertDialog.Builder(this).setTitle(settings ? "Ask to unlock SweetStop?" : "Ask to allow a sweet?")
+                .setMessage("Both contacts get a text. If either replies " + (settings
+                        ? "UNLOCK, the settings open." : "YES within an hour, sweets are allowed for 15 minutes."))
+                .setPositiveButton("Send", (d, w) -> {
+                    toast(Alerts.ask(this, store, ask, item) ? "Asked. Now wait for a reply." : "Couldn't send the text.");
+                    draw();
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private boolean smsAllowed() {
+        return checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+                && checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private String status() {
+        if (!GuardService.enabled(this)) return "Off: finish the setup below.";
+        if (!store.locked()) return "Practice mode: sweets are blocked, but nobody gets a message.";
+        if (store.approved()) return "On and locked. Sweets are allowed for a few minutes.";
+        if (store.asking() != Replies.Ask.NONE) return "On and locked. Asked, waiting for a reply.";
+        return "On and locked.";
     }
 
     private void save() { for (Runnable r : savers) r.run(); }
@@ -58,21 +88,20 @@ public class MainActivity extends Activity {
         setContentView(sv);
 
         boolean on = GuardService.enabled(this);
-        boolean sms = checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED;
+        boolean sms = smsAllowed();
         text("SweetStop", 28);
-        text(!on ? "Off: finish the setup below."
-                : store.locked() ? "On and locked. " + store.codesLeft() + " codes left."
-                : "Practice mode: sweets are blocked, but nobody gets a message.", 16);
+        text(status(), 16);
 
         if (!on) button("1. Turn on cart checking", () ->
                 startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         if (!sms) button("2. Allow text messages", () ->
-                requestPermissions(new String[] {Manifest.permission.SEND_SMS}, 1));
+                requestPermissions(new String[] {Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS}, 1));
 
         if (store.locked()) {
-            button("Allow sweets for 15 minutes", () -> askCode("Allow sweets for 15 minutes", () -> {
-                store.approve(); toast("Allowed for 15 minutes."); }));
-            button("Change settings", () -> askCode("Unlock settings", () -> { store.unlock(); draw(); }));
+            button("Ask to allow a sweet", () -> ask(Replies.Ask.SWEET, null));
+            button("Ask to change settings", () -> ask(Replies.Ask.SETTINGS, null));
+            if (store.codesLeft() > 0) button("Change settings with an old code", () ->
+                    askCode("Unlock settings", () -> { store.unlock(); draw(); }));
             return;
         }
         field("Your name, as used in messages", "name", InputType.TYPE_CLASS_TEXT);
@@ -80,11 +109,12 @@ public class MainActivity extends Activity {
         field("Phone number to message (2)", "phone2", InputType.TYPE_CLASS_PHONE);
         field("Also allow (separate with commas)", "allow", InputType.TYPE_CLASS_TEXT);
         field("Also block (separate with commas)", "block", InputType.TYPE_CLASS_TEXT);
-        button("Send a test message", () -> {
+        text("Replies by SMS: " + works("phone1", 1) + works("phone2", 2), 14);
+        button("Test replies", () -> {
             save();
-            int n = Alerts.send(this, store, "SweetStop test: you'll get a message like this if "
-                    + (store.get("name").isEmpty() ? "I try" : store.get("name") + " tries") + " to order sweets.");
-            toast(n == 0 ? "Not sent. Check the numbers and the permission." : "Sending to " + n + ".");
+            if (!smsAllowed()) { toast("First tap \"Allow text messages\"."); return; }
+            toast(Alerts.ask(this, store, Replies.Ask.TEST, null) ? "Sent. Ask them to reply YES within an hour."
+                    : "Not sent. Check the numbers.");
         });
         button("Show what SweetStop last read", () -> {
             String seen = String.join("\n\n", GuardService.seen);
@@ -96,20 +126,25 @@ public class MainActivity extends Activity {
         });
         button("Lock SweetStop", () -> {
             save();
-            if (!on || !sms || store.get("phone1").isEmpty()) {
-                toast("First finish steps 1 and 2 and add a phone number.");
+            if (!on || !sms) { toast("First finish steps 1 and 2."); return; }
+            if (!store.replies("phone1") && !store.replies("phone2")) {
+                toast("First use Test replies, and get a YES from at least one person.");
                 return;
             }
-            new AlertDialog.Builder(this).setTitle("Hand over the phone")
-                    .setMessage("The next screen shows 20 one-time codes, once. The person approving sweets should "
-                            + "photograph it on their own phone. From then on, messages are sent for real.")
-                    .setPositiveButton("Show codes", (d, w) -> {
-                        String codes = String.join("\n", store.lockWithNewCodes());
+            new AlertDialog.Builder(this).setTitle("Lock SweetStop?")
+                    .setMessage("From now on, messages are sent for real. Sweets and settings need a reply from one of "
+                            + "your two contacts.")
+                    .setPositiveButton("Lock", (d, w) -> {
+                        store.lock();
+                        Alerts.send(this, store, "SweetStop: " + Alerts.name(store) + " has locked SweetStop. You'll get a"
+                                + " text if a sweet is blocked or SweetStop is switched off.");
                         draw();
-                        new AlertDialog.Builder(this).setTitle("One-time codes").setMessage(codes)
-                                .setCancelable(false).setPositiveButton("Photographed", null).show();
                     }).setNegativeButton("Cancel", null).show();
         });
+    }
+
+    private String works(String key, int n) {
+        return store.get(key).isEmpty() ? "" : "(" + n + ") " + (store.replies(key) ? "working  " : "not tested  ");
     }
 
     private void askCode(String title, Runnable ok) {

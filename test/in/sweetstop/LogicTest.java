@@ -69,7 +69,24 @@ public class LogicTest {
         check("removing clears", Guard.Action.ALLOW, g.onScreen(clean, false));
         check("payment fine after", Guard.Action.ALLOW, g.onScreen(pay, false));
         check("code allows", Guard.Action.ALLOW, g.onScreen(bad, true));
-        check("codes unique", 20, new java.util.HashSet<>(Codes.generate(20)).size());
+
+        long t = 1_000_000_000L, min = 60_000L;
+        Replies.Ask sweet = Replies.Ask.SWEET, settings = Replies.Ask.SETTINGS, test = Replies.Ask.TEST;
+        for (String y : new String[] {"YES", "yes", "Yes.", " yes ok but just one", "YES!!"})
+            check("reply " + y, Replies.Answer.ALLOW_SWEETS, Replies.read(sweet, t, t + min, y));
+        for (String n : new String[] {"ok", "yesterday was nice", "Liked \"SweetStop: Reply YES\"", "not yes", "", "123", "UNLOCK"})
+            check("not a yes: " + n, Replies.Answer.IGNORE, Replies.read(sweet, t, t + min, n));
+        check("no", Replies.Answer.REFUSED, Replies.read(sweet, t, t + min, "No, wait till tomorrow"));
+        check("late yes", Replies.Answer.IGNORE, Replies.read(sweet, t, t + 60 * min, "YES"));
+        check("clock set back", Replies.Answer.IGNORE, Replies.read(sweet, t, t - 1, "YES"));
+        check("nothing asked", Replies.Answer.IGNORE, Replies.read(Replies.Ask.NONE, t, t + min, "YES"));
+        check("yes can't open settings", Replies.Answer.IGNORE, Replies.read(settings, t, t + min, "YES"));
+        check("unlock opens settings", Replies.Answer.OPEN_SETTINGS, Replies.read(settings, t, t + min, "Unlock"));
+        check("settings refused", Replies.Answer.REFUSED, Replies.read(settings, t, t + min, "NO"));
+        check("test only tests", Replies.Answer.WORKS, Replies.read(test, t, t + min, "Yes"));
+        check("same number", true, Replies.samePhone("+91 98765 43210", "098765-43210"));
+        check("other number", false, Replies.samePhone("9876543210", "+919876543211"));
+        check("sender names never match", false, Replies.samePhone("AD-EXBANK", ""));
         System.out.println(run + " checks, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }

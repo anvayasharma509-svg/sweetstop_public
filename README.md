@@ -1,10 +1,10 @@
 # SweetStop
 
 An Android app that covers the pay button when there's a sweet in a Swiggy, Instamart, Zomato, Blinkit or
-Zepto cart. Dark chocolate is allowed. Two trusted contacts get an SMS when it blocks something or is switched off,
-and one of them holds one-time codes that allow sweets for 15 minutes.
+Zepto cart. Dark chocolate is allowed. Two trusted contacts get an SMS when it blocks something or is switched off.
+To have a sweet, you ask them by SMS: if either replies YES, sweets are allowed for 15 minutes.
 
-It has no internet permission. Cart text is read on the phone; Swiggy's food cart gives apps no text, so that page is
+It has no internet permission. It can receive texts, but only acts on replies from the two contacts. Cart text is read on the phone; Swiggy's food cart gives apps no text, so that page is
 read from a picture that is never saved.
 
 - [SETUP.md](SETUP.md): install, practise, lock, and known limits
@@ -17,6 +17,8 @@ read from a picture that is never saved.
 - Install it only on your own phone, and get the agreement of the people it will text.
 - It uses Android's accessibility permission, which can read the screen. The code limits it to the delivery apps, and
   you can check that in `app/src/in/sweetstop/GuardService.java`.
+- It asks to receive texts too, so Android passes it every incoming SMS, including one-time passwords. It ignores all but
+  replies from the two contacts: see `app/src/in/sweetstop/ReplyReceiver.java`.
 - It is a personal project, not a product. It can miss sweets, block other items by mistake, and stop working when a
   delivery app changes.
 - It is not affiliated with or endorsed by Swiggy, Zomato, Blinkit, Zepto or any brand named in the word lists.

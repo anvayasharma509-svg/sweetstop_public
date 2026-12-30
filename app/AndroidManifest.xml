@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
     <!-- Deliberately no INTERNET permission: nothing read from the screen can be uploaded. -->
     <uses-permission android:name="android.permission.SEND_SMS"/>
+    <!-- To hear a YES from the two contacts. Texts from anyone else are ignored, and nothing can be uploaded. -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS"/>
     <!-- The text reader's library asks for internet to send usage statistics. Refuse it. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove"/>
     <uses-feature android:name="android.hardware.telephony" android:required="false"/>
@@ -22,6 +24,12 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <receiver android:name=".ReplyReceiver" android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED"/>
+            </intent-filter>
+        </receiver>
         <service android:name=".GuardService" android:exported="true"
             android:label="SweetStop"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">

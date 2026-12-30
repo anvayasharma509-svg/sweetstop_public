@@ -1,10 +1,12 @@
 package in.sweetstop;
 
+import android.Manifest;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
@@ -14,6 +16,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.provider.Telephony;
 import android.util.Log;
 import android.view.Display;
 import android.view.Gravity;
@@ -56,6 +59,7 @@ public class GuardService extends AccessibilityService {
     private long lookedAt;
     private TextRecognizer reader;
     private Store store;
+    private ReplyReceiver replies;
     private WindowManager wm;
     private LinearLayout cover;
     private TextView coverText;
@@ -78,6 +82,12 @@ public class GuardService extends AccessibilityService {
         AccessibilityServiceInfo info = getServiceInfo();
         info.packageNames = apps.keySet().toArray(new String[0]);
         setServiceInfo(info);
+        // Also listen here: some phones hold back texts from apps that aren't already running.
+        if (replies == null) {
+            replies = new ReplyReceiver();
+            registerReceiver(replies, new IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION),
+                    Manifest.permission.BROADCAST_SMS, null);
+        }
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
@@ -242,7 +252,8 @@ public class GuardService extends AccessibilityService {
         int height = full ? WindowManager.LayoutParams.MATCH_PARENT : Math.round(screen * 0.36f);
         String msg = "There's a sweet in your cart:\n" + item
                 + (full ? "\n\nGo back and remove it to continue."
-                        : "\n\nRemove it to continue. If this stays, go back and open the cart again.");
+                        : "\n\nRemove it to continue. If this stays, go back and open the cart again.")
+                + (store.asking() == Replies.Ask.SWEET ? "\n\nAsked. Waiting for a YES by text." : "");
         if (cover == null) {
             cover = build();
             coverParams = new WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, height,
@@ -276,9 +287,9 @@ public class GuardService extends AccessibilityService {
         back.setText("Go back");
         back.setOnClickListener(v -> performGlobalAction(GLOBAL_ACTION_BACK));
         Button code = new Button(this);
-        code.setText("I have a code");
+        code.setText("Ask to allow");
         code.setOnClickListener(v -> startActivity(new Intent(this, MainActivity.class)
-                .putExtra("approve", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP)));
+                .putExtra("ask", true).putExtra("item", guard.held()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP)));
         row.addView(back, new LinearLayout.LayoutParams(0, -2, 1));
         row.addView(code, new LinearLayout.LayoutParams(0, -2, 1));
         box.addView(row, new LinearLayout.LayoutParams(-1, -2));
@@ -302,6 +313,7 @@ public class GuardService extends AccessibilityService {
     @Override public boolean onUnbind(Intent i) {
         handler.removeCallbacks(scan);
         hide();
+        if (replies != null) { unregisterReceiver(replies); replies = null; }
         // Restarts also unbind; only report it when the switch itself is off.
         boolean off = !enabled(this);
         Log.i("SweetStop", "unbound, switched off=" + off);

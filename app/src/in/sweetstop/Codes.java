@@ -2,22 +2,10 @@ package in.sweetstop;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.SecureRandom;
-import java.util.ArrayList;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
 
-/** One-time codes. Only salted hashes are kept, so the phone cannot show them again. */
+/** Checks one-time codes made by version 0.4. New ones are no longer made: approval is by text reply. */
 public final class Codes {
     private Codes() {}
-
-    public static List<String> generate(int n) {
-        SecureRandom r = new SecureRandom();
-        Set<String> out = new LinkedHashSet<>();
-        while (out.size() < n) out.add(String.format(java.util.Locale.ROOT, "%06d", r.nextInt(1000000)));
-        return new ArrayList<>(out);
-    }
 
     public static String hash(String salt, String code) {
         try {
