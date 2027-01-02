@@ -16,6 +16,15 @@ public class LogicTest {
     }
     static Screen s(String... t) { return Screen.read(Arrays.asList(t), M); }
 
+    static Screen p(Visit v, String... t) { return Screen.readPicture(Arrays.asList(t), M, v); }
+    static Screen t(Visit v, String... t) { return Screen.read(Arrays.asList(t), M, v); }
+
+    static String[] j(String[]... parts) {
+        java.util.List<String> l = new java.util.ArrayList<>();
+        for (String[] x : parts) l.addAll(Arrays.asList(x));
+        return l.toArray(new String[0]);
+    }
+
     public static void main(String[] a) {
         for (String x : new String[] {"Classic Waffle", "Chocolate Truffle Pastry", "Kinder Joy 20 g", "Kinder Creamy",
                 "Oreo Original Biscuits", "Hershey's Kisses", "Cadbury Dairy Milk", "Dark Chocolate Waffle",
@@ -51,6 +60,84 @@ public class LogicTest {
         pic.onScreen(Screen.readPicture(Arrays.asList("Waffle"), M), false);
         for (int i = 0; i < 5; i++) { pic.onScroll(); check("picture stays blocked", Guard.Action.COVER_PAY_BUTTON, pic.onScreen(Screen.readPicture(Arrays.asList("Tip"), M), false)); }
 
+        // Scrolling down a clean Swiggy cart until the heading is gone.
+        Visit v = new Visit();
+        check("top clean", null, p(v, "Veg Biryani", "1", "+ Add Items", "COMPLETE YOUR MEAL", "Popular", "Desserts", "OWaffle Bites", "Pay ₹260").sweet);
+        check("tabs at the top", null, p(v, "Popular", "Desserts", "Waffle Bites", "Iced Tea", "Pay ₹260").sweet);
+        check("heading scrolled off", null, p(v, "Waffle Bites", "Iced Tea", "Pay ₹260").sweet);
+        check("new suggestions", null, p(v, "Choco Lava Cake", "Brownie", "Pay ₹260").sweet);
+        check("savings at the bottom", null, p(v, "Brownie", "SAVINGS CORNER", "Apply Coupon", "Free dessert", "Pay ₹260").sweet);
+        check("bill went up out of sight", Screen.CHECK, p(v, "Choco Lava Cake", "Brownie", "Pay ₹306").sweet);
+        check("stays until checked", Screen.CHECK, p(v, "Brownie", "SAVINGS CORNER", "Pay ₹306").sweet);
+        check("sweet added from suggestions", "Brownie", p(v, "Veg Biryani", "Brownie", "+ Add Items", "COMPLETE YOUR MEAL", "Pay ₹306").sweet);
+        v = new Visit();
+        p(v, "Veg Biryani", "+ Add Items", "Desserts", "Waffle Bites", "Pay ₹260"); p(v, "Waffle Bites", "Iced Tea", "Pay ₹290");
+        Screen ok = p(v, "Veg Biryani", "+ Add Items", "Desserts", "Waffle Bites", "Pay ₹290");
+        check("a tip only needs a look", true, ok.sweet == null && ok.cleared);
+        check("and is settled after", null, p(v, "Waffle Bites", "Iced Tea", "Pay ₹290").sweet);
+        for (String[] bill : new String[][] {{"Pay ₹260", "Pay 7260", ""}, {"Pay 7260", "Pay ₹260", ""}, {"Pay F260", "Pay ₹260", ""},
+                {"Pay ₹260", "Pay F306", "up"}, {"Pay 7260", "Pay ₹306", "up"}, {"Pay ₹1,260", "Pay ₹1,306", "up"}}) {
+            v = new Visit();
+            p(v, "Veg Biryani", "+ Add Items", "Waffle Bites", bill[0]);
+            check("bill " + bill[0] + " then " + bill[1], bill[2].isEmpty() ? null : Screen.CHECK, p(v, "Waffle Bites", "Iced Tea", bill[1]).sweet);
+        }
+        // First look comes when already scrolled down: blocked until the items are seen.
+        v = new Visit(); Guard late = new Guard();
+        check("unsure blocks", Guard.Action.COVER_PAY_BUTTON, late.onScreen(p(v, "Waffle Bites", "Iced Tea", "Pay ₹260"), false));
+        check("scrolling up frees", Guard.Action.ALLOW, late.onScreen(p(v, "Veg Biryani", "+ Add Items", "Waffle Bites", "Pay ₹260"), false));
+        check("savings show it is below", null, p(new Visit(), "Waffle Bites", "SAVINGS CORNER", "Pay ₹260").sweet);
+        // A long cart with a real sweet at the top.
+        v = new Visit(); late = new Guard();
+        late.onScreen(p(v, "Waffle Box", "Veg Biryani", "Pay ₹820"), false); late.onScroll();
+        check("real sweet stays blocked", Guard.Action.COVER_PAY_BUTTON, late.onScreen(p(v, "Naan", "+ Add Items", "Iced Tea", "Pay ₹820"), false));
+        v = new Visit();
+        p(v, "Veg Biryani", "Naan", "Pay ₹820"); p(v, "Raita", "+ Add Items", "Iced Tea", "Pay ₹820");
+        check("scrolling back up still reads items", "Waffle Box", p(v, "Naan", "Waffle Box", "Raita", "Pay ₹820").sweet);
+        // Carts that give their text, such as Instamart.
+        v = new Visit();
+        t(v, "Paneer", "You may also like", "Kinder Joy", "Oreo Pack", "Pay ₹120");
+        check("text heading scrolled off", null, t(v, "Kinder Joy", "Oreo Pack", "Bill details", "Pay ₹120").sweet);
+        check("text sweet in cart", "Kinder Joy", t(v, "Paneer", "Kinder Joy", "You may also like", "Oreo Pack", "Pay ₹160").sweet);
+        t(v, "Home", "Menu", "Search");
+        check("leaving forgets", "Kinder Joy", t(v, "Kinder Joy", "Milk", "Pay ₹120").sweet);
+
+        // Blinkit: deals above the items, then suggestions and a wishlist below.
+        String[] deal = {"Special deals for you!", "Hide & Seek Chocolate Cookies", "₹85", "₹150", "ADD", "Yay! Special deal unlocked. Add this item to your cart"},
+                napkins = {"Delivery in 20 minutes", "Shipment of 2 items", "Paper Napkins Large Pack", "50 pcs", "Move to wishlist", "1", "₹150", "₹84"},
+                dark = {"Amul Dark Chocolate Bar", "35 g", "Move to wishlist", "1", "₹45"},
+                like = {"You might also like", "Hershey's Kisses Cookies n Creme Assorted Chocolate Pack is available for ₹64, 33.6 g", "33.6 g", "ADD", "₹64", "Hershey's Kisses Cookies n Creme Assorted Chocolate Pack"},
+                more = {"Sunfeast Dark Fantasy Choco Fill Cookies is available for ₹39, 69 g", "69 g", "ADD", "₹39", "Sunfeast Dark Fantasy Choco Fill Cookies", "2.1 lac"},
+                wish = {"See all products", "Your wishlist", "Choco Chip Muffin", "Remove", "Get FREE delivery"},
+                bar = {"Delivering to Home", "PAY USING", "CRED UPI", "₹155", "TOTAL", "Place Order"}, bar2 = {"PAY USING", "₹194", "TOTAL", "Place Order"};
+        v = new Visit(); v.open("b");
+        check("blinkit top", null, t(v, j(deal, napkins, dark, bar)).sweet);
+        check("blinkit deal heading gone", null, t(v, j(Arrays.copyOfRange(deal, 1, 6), napkins, dark, like, bar)).sweet);
+        check("blinkit only yay left", null, t(v, j(new String[] {"Hide & Seek Chocolate Cookies", "Yay! Special deal unlocked. Add this item to your cart"}, napkins, dark, bar)).sweet);
+        check("blinkit suggestions", null, t(v, j(like, more, bar)).sweet);
+        check("blinkit suggestions, no heading", null, t(v, j(more, bar)).sweet);
+        check("blinkit wishlist", null, t(v, j(more, wish, bar)).sweet);
+        check("blinkit wishlist, no heading", null, t(v, j(new String[] {"Choco Chip Muffin", "Remove", "Get FREE delivery"}, bar)).sweet);
+        t(v, "Everything you need", "delivered at", "your doorstep");
+        check("blinkit reopened part way down, same bill", null, t(v, j(more, bar)).sweet);
+        check("blinkit sweet added out of sight", Screen.CHECK, t(v, j(more, bar2)).sweet);
+        check("blinkit last items are not enough", Screen.CHECK, t(v, j(dark, like, bar2)).sweet);
+        Screen seenAll = t(v, j(deal, napkins, bar2));
+        check("blinkit whole list seen", true, seenAll.sweet == null && seenAll.cleared);
+        String[] fantasy = {"Sunfeast Dark Fantasy Choco Fill Cookies", "69 g", "Move to wishlist", "1", "₹39"}, plain = {"Kinder Joy", "20 g", "1", "₹45"};
+        check("blinkit real sweet", true, t(v, j(deal, napkins, fantasy, like, more, bar2)).sweet.startsWith("Sunfeast"));
+        check("blinkit real sweet, heading gone", true, t(new Visit(), j(napkins, fantasy, bar2)).sweet != null);
+        check("blinkit real sweet first", "Kinder Joy", t(new Visit(), j(deal, new String[] {"Delivery in 20 minutes", "Shipment of 1 item"}, plain, like, bar)).sweet);
+        check("blinkit real sweet, no wishlist row", "Kinder Joy", t(new Visit(), j(napkins, plain, like, bar)).sweet);
+        check("blinkit cart sweet that is also suggested", true, t(new Visit(), j(napkins, fantasy, like, more, bar)).sweet != null);
+        check("blinkit second delivery", "Kinder Joy", t(new Visit(), j(deal, napkins, new String[] {"Delivery in 2 hours", "Shipment of 1 item"}, plain, like, bar)).sweet);
+        v = new Visit(); v.open("b");
+        check("blinkit first opened part way down", Screen.CHECK, t(v, j(more, bar)).sweet);
+        check("then the sweet is found", "Kinder Joy", t(v, j(deal, napkins, plain, bar)).sweet);
+        v = new Visit(); v.open("b"); t(v, j(napkins, bar));
+        check("more of a normal item", null, t(v, j(napkins, bar2)).sweet);
+        // A deals heading in an app whose items have no clear start must not hide them.
+        check("deals heading elsewhere", "Kinder Joy", s("Special deals", "Milk", "Kinder Joy", "To Pay ₹120").sweet);
+
         Screen bad = s("Milk", "Waffle", "To Pay ₹9"), clean = s("Milk", "Eggs", "To Pay ₹9"),
                 pay = s("Payment options", "UPI", "Cards"), menu = s("Home", "Menu", "Search");
         Guard g = new Guard();
@@ -84,6 +171,12 @@ public class LogicTest {
         check("unlock opens settings", Replies.Answer.OPEN_SETTINGS, Replies.read(settings, t, t + min, "Unlock"));
         check("settings refused", Replies.Answer.REFUSED, Replies.read(settings, t, t + min, "NO"));
         check("test only tests", Replies.Answer.WORKS, Replies.read(test, t, t + min, "Yes"));
+        String me = "in.sweetstop/in.sweetstop.GuardService", tb = "com.google/com.google.TalkBack";
+        check("on from empty", me, Services.change(null, me, true));
+        check("on keeps others", tb + ":" + me, Services.change(tb, me, true));
+        check("on twice", tb + ":" + me, Services.change(tb + ":in.sweetstop/.GuardService", me, true));
+        check("off keeps others", tb, Services.change(me + ":" + tb, me, false));
+        check("off alone", "", Services.change("in.sweetstop/.GuardService", me, false));
         check("same number", true, Replies.samePhone("+91 98765 43210", "098765-43210"));
         check("other number", false, Replies.samePhone("9876543210", "+919876543211"));
         check("sender names never match", false, Replies.samePhone("AD-EXBANK", ""));

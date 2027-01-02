@@ -99,6 +99,14 @@ final class Store {
 
     boolean approved() { return System.currentTimeMillis() < p.getLong("approvedUntil", 0); }
 
+    /** Remembers that automatic mode was working, so losing it is reported once. */
+    void watching() { if (!p.getBoolean("watching", false)) p.edit().putBoolean("watching", true).commit(); }
+    boolean takeWatching() {
+        boolean was = p.getBoolean("watching", false);
+        if (was) p.edit().putBoolean("watching", false).commit();
+        return was;
+    }
+
     long lastAlert() { return p.getLong("lastAlert", 0); }
     void alertedNow() { p.edit().putLong("lastAlert", System.currentTimeMillis()).apply(); }
 

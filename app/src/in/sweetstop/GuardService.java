@@ -7,7 +7,6 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Bitmap;
@@ -43,12 +42,13 @@ import java.util.Locale;
 import java.util.Map;
 
 public class GuardService extends AccessibilityService {
-    private static final String[] NAMES = {"swiggy", "instamart", "zomato", "blinkit", "zepto"};
     private static final int MAX_NODES = 6000;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable scan = this::scan;
     private final Guard guard = new Guard();
+    /** Shared, because in automatic mode this service restarts each time a delivery app is opened. */
+    private static final Visit visit = new Visit();
     private final Map<String, String> apps = new LinkedHashMap<>();
     private long lastEvent, scanAt = Long.MAX_VALUE;
     /** Practice mode only, and only in memory: the last few delivery app screens, newest first. */
@@ -68,17 +68,8 @@ public class GuardService extends AccessibilityService {
     @Override protected void onServiceConnected() {
         store = new Store(this);
         wm = getSystemService(WindowManager.class);
-        apps.put("in.swiggy.android", "Swiggy");
-        apps.put("com.application.zomato", "Zomato");
-        apps.put("com.grofers.customerapp", "Blinkit");
-        apps.put("com.zeptoconsumerapp", "Zepto");
-        // Also picks up a separate Instamart app, whatever its ID is.
-        Intent launch = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        for (ResolveInfo r : getPackageManager().queryIntentActivities(launch, 0)) {
-            String label = String.valueOf(r.loadLabel(getPackageManager()));
-            for (String n : NAMES)
-                if (label.toLowerCase(Locale.ROOT).contains(n)) apps.putIfAbsent(r.activityInfo.packageName, label);
-        }
+        visit.reset();
+        apps.putAll(Apps.find(this));
         AccessibilityServiceInfo info = getServiceInfo();
         info.packageNames = apps.keySet().toArray(new String[0]);
         setServiceInfo(info);
@@ -88,18 +79,29 @@ public class GuardService extends AccessibilityService {
             registerReceiver(replies, new IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION),
                     Manifest.permission.BROADCAST_SMS, null);
         }
+        // The cart may already be open, and then no event says so.
+        if (!Watcher.frontPage.isEmpty()) page(Watcher.frontPage);
+        lastEvent = SystemClock.uptimeMillis();
+        scanIn(100);
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
         if (e.getEventType() == AccessibilityEvent.TYPE_VIEW_SCROLLED) guard.onScroll();
         if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && e.getClassName() != null)
-            page = e.getClassName().toString().replaceAll(".*\\.", "");
-        // Dialogs over the cart report their own names, so only another full page ends it.
-        String name = page.toLowerCase(Locale.ROOT);
-        if (name.contains("cart") || name.contains("checkout")) cartPage = true;
-        else if (name.endsWith("activity")) cartPage = false;
+            page(e.getClassName().toString());
         lastEvent = SystemClock.uptimeMillis();
         if (cover == null && scanAt > lastEvent + 200) scanIn(200);
+    }
+
+    private void page(String className) {
+        page = className.replaceAll(".*\\.", "");
+        // Dialogs over the cart report their own names, so only another full page ends it.
+        String name = page.toLowerCase(Locale.ROOT);
+        if (name.contains("cart") || name.contains("checkout")) {
+            if (!cartPage) visit.reset();
+            cartPage = true;
+        }
+        else if (name.endsWith("activity")) cartPage = false;
     }
 
     @Override public void onInterrupt() {}
@@ -128,11 +130,19 @@ public class GuardService extends AccessibilityService {
         }
         if (pkg == null) {
             guard.reset();
+            visit.reset();
             hide();
-            // The new screen may not be ready yet, so look again for a few seconds.
-            if (SystemClock.uptimeMillis() - lastEvent < 8000) scanIn(700);
+            // The new screen may not be ready yet, so look again. In automatic mode this only runs while
+            // a delivery app is in front, so keep looking however slowly it opens.
+            if (SystemClock.uptimeMillis() - lastEvent < 8000 || Reading.automatic(this)) {
+                // Android can keep returning a saved list of windows from before the app opened. Setting
+                // the service's details again, unchanged, makes it drop that list.
+                setServiceInfo(getServiceInfo());
+                scanIn(500);
+            }
             return;
         }
+        visit.open(pkg);
         // Keep looking while a delivery app is open: the last event can arrive before its screen
         // is readable, and leaving the app sends no event here at all.
         scanIn(cover == null ? 1500 : 700);
@@ -145,7 +155,7 @@ public class GuardService extends AccessibilityService {
             look(app);
             return;
         }
-        Screen screen = Screen.read(texts, store.matcher());
+        Screen screen = Screen.read(texts, store.matcher(), visit);
         remember(apps.get(pkg) + " / " + page + "\nLines " + texts.size() + ", cart " + (screen.cart ? "yes" : "no")
                 + ", sweet " + (screen.sweet == null ? "none" : screen.sweet) + "\nWindows " + windows
                 + ", parts " + (MAX_NODES - budget[0]) + ", not showing " + budget[1] + ", withheld " + budget[2], texts);
@@ -198,7 +208,7 @@ public class GuardService extends AccessibilityService {
         found.sort(Comparator.comparingInt(l -> l.getBoundingBox().top));
         List<String> lines = new ArrayList<>();
         for (Text.Line l : found) lines.add(l.getText());
-        Screen screen = Screen.readPicture(lines, store.matcher());
+        Screen screen = Screen.readPicture(lines, store.matcher(), visit);
         remember(apps.get(pkg) + " / " + page + "\nFrom a picture: lines " + lines.size() + ", sweet "
                 + (screen.sweet == null ? "none" : screen.sweet), lines);
         // A picture can't tell removing from scrolling, so only reopening the cart clears it.
@@ -219,7 +229,7 @@ public class GuardService extends AccessibilityService {
         Guard.Action a = guard.onScreen(screen, store.approved());
         if (a == Guard.Action.ALLOW) { hide(); return; }
         show(guard.held(), a == Guard.Action.COVER_SCREEN);
-        if (before == null) Alerts.blocked(this, store, guard.held(), apps.get(pkg));
+        if (!guard.held().equals(before) && (before == null || before.equals(Screen.CHECK)) && !guard.held().equals(Screen.CHECK)) Alerts.blocked(this, store, guard.held(), apps.get(pkg));
     }
 
     private void remember(String summary, List<String> texts) {
@@ -250,9 +260,12 @@ public class GuardService extends AccessibilityService {
     private void show(String item, boolean full) {
         int screen = getResources().getDisplayMetrics().heightPixels;
         int height = full ? WindowManager.LayoutParams.MATCH_PARENT : Math.round(screen * 0.36f);
-        String msg = "There's a sweet in your cart:\n" + item
+        String msg = item.equals(Screen.CHECK)
+                ? "SweetStop hasn't seen all your items.\n\nScroll up to the first one, then down past the last one. This clears if there's no sweet."
+                : "There's a sweet in your cart:\n" + item
                 + (full ? "\n\nGo back and remove it to continue."
-                        : "\n\nRemove it to continue. If this stays, go back and open the cart again.")
+                        : "\n\nRemove it to continue. If it's only a suggestion, scroll up to your items."
+                        + " If this stays, go back and open the cart again.")
                 + (store.asking() == Replies.Ask.SWEET ? "\n\nAsked. Waiting for a YES by text." : "");
         if (cover == null) {
             cover = build();
@@ -315,7 +328,7 @@ public class GuardService extends AccessibilityService {
         hide();
         if (replies != null) { unregisterReceiver(replies); replies = null; }
         // Restarts also unbind; only report it when the switch itself is off.
-        boolean off = !enabled(this);
+        boolean off = !enabled(this) && !Reading.automatic(this);
         Log.i("SweetStop", "unbound, switched off=" + off);
         if (store != null && off) Alerts.turnedOff(this, store);
         return super.onUnbind(i);

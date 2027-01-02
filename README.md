@@ -17,6 +17,9 @@ read from a picture that is never saved.
 - Install it only on your own phone, and get the agreement of the people it will text.
 - It uses Android's accessibility permission, which can read the screen. The code limits it to the delivery apps, and
   you can check that in `app/src/in/sweetstop/GuardService.java`.
+- To keep banking and UPI apps working, you can let it turn its own accessibility switch on only inside delivery apps.
+  That takes two strong permissions, given from a computer: changing secure system settings, and seeing which app is open.
+  See `app/src/in/sweetstop/Reading.java` and `Watcher.java` for how it uses them.
 - It asks to receive texts too, so Android passes it every incoming SMS, including one-time passwords. It ignores all but
   replies from the two contacts: see `app/src/in/sweetstop/ReplyReceiver.java`.
 - It is a personal project, not a product. It can miss sweets, block other items by mistake, and stop working when a

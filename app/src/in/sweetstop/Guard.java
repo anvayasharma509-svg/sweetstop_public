@@ -24,6 +24,7 @@ public final class Guard {
             return Action.COVER_PAY_BUTTON;
         }
         if (held == null) return Action.ALLOW;
+        if (s.cleared) { reset(); return Action.ALLOW; }
         if (s.cart) {
             // Gone without any scrolling means it was removed. News of a scroll can arrive after the
             // item has left the screen, so wait for a few looks before believing it.

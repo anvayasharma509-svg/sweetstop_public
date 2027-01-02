@@ -37,7 +37,7 @@ public class MainActivity extends Activity {
                 || key.equals("askAgainAt"))) { save(); draw(); }
     };
 
-    @Override protected void onResume() { super.onResume(); draw(); store.listen(changed); }
+    @Override protected void onResume() { super.onResume(); Watcher.start(this); draw(); store.listen(changed); }
 
     @Override protected void onPause() { store.unlisten(changed); save(); super.onPause(); }
 
@@ -66,8 +66,10 @@ public class MainActivity extends Activity {
                 && checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED;
     }
 
+    private boolean on() { return Reading.automatic(this) || GuardService.enabled(this); }
+
     private String status() {
-        if (!GuardService.enabled(this)) return "Off: finish the setup below.";
+        if (!on()) return "Off: finish the setup below.";
         if (!store.locked()) return "Practice mode: sweets are blocked, but nobody gets a message.";
         if (store.approved()) return "On and locked. Sweets are allowed for a few minutes.";
         if (store.asking() != Replies.Ask.NONE) return "On and locked. Asked, waiting for a reply.";
@@ -87,10 +89,12 @@ public class MainActivity extends Activity {
         sv.addView(page);
         setContentView(sv);
 
-        boolean on = GuardService.enabled(this);
+        boolean on = on();
         boolean sms = smsAllowed();
         text("SweetStop", 28);
         text(status(), 16);
+        text(Reading.automatic(this) ? "Payment apps: fine. The screen is only read in delivery apps."
+                : "Payment apps may refuse to open, because the screen can be read all the time. See SETUP.md.", 14);
 
         if (!on) button("1. Turn on cart checking", () ->
                 startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
